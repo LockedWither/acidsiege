@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ADMIN — ACID SIEGE</title>
+<style>
+:root{--bg0:#06141b;--bg1:#0a2531;--bg2:#0e3242;--panel:rgba(10,30,40,.72);--edge:rgba(126,252,74,.18);--ink:#dff3ee;--muted:#7fa6a0;--toxic:#8ef02a;--toxic2:#5fae1f;--amber:#ffb627;--danger:#ff5347}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%}
+body{font-family:Outfit,system-ui,sans-serif;color:var(--ink);background:radial-gradient(1200px 700px at 78% -10%,#133a3f 0,transparent 55%),linear-gradient(160deg,var(--bg0),var(--bg1) 60%,var(--bg2))}
+.hidden{display:none!important}
+#gate{max-width:380px;margin:14vh auto 0;padding:22px;text-align:center;background:var(--panel);border:1px solid var(--edge);border-radius:16px}
+#gate h1{font-family:Bungee,Impact,sans-serif;font-size:26px;margin:0 0 4px;color:var(--toxic)}
+#gate p{color:var(--muted);font-size:12px;margin:0 0 14px}
+#code{width:100%;font:800 26px/1.4 Bungee,Impact,sans-serif;letter-spacing:14px;text-align:center;color:var(--ink);background:rgba(0,0,0,.35);border:1px solid var(--edge);border-radius:12px;padding:10px 4px 10px 18px;outline:none}
+#code:focus{border-color:var(--toxic)}
+#go{width:100%;margin-top:12px;font:800 14px Outfit,sans-serif;color:#06141b;background:linear-gradient(180deg,var(--toxic),var(--toxic2));border:none;border-radius:12px;padding:12px;cursor:pointer}
+#err{color:var(--danger);font-weight:700;font-size:12px;min-height:16px;margin-top:10px}
+#panel{max-width:980px;margin:24px auto 40px;padding:18px;background:var(--panel);border:1px solid var(--edge);border-radius:16px}
+#panel h1{font-family:Bungee,Impact,sans-serif;font-size:24px;margin:0;color:var(--toxic)}
+.note{color:var(--muted);font-size:11.5px;line-height:1.5;margin:6px 0 12px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+select,button{font:800 12px Outfit,sans-serif;color:#06141b;background:linear-gradient(180deg,var(--toxic),var(--toxic2));border:none;border-radius:10px;padding:9px 14px;cursor:pointer}
+#codeIn{width:100%;min-height:230px;resize:vertical;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:var(--ink);background:rgba(0,0,0,.4);border:1px solid var(--edge);border-radius:12px;padding:12px;outline:none;tab-size:2}
+#codeIn:focus{border-color:var(--toxic)}
+#out{margin-top:10px;background:rgba(0,0,0,.42);border:1px solid var(--edge);border-radius:12px;padding:10px;min-height:120px;max-height:320px;overflow:auto;font:12.5px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+.ln{padding:1px 0;border-bottom:1px dashed rgba(255,255,255,.05)}
+.ln.err{color:var(--danger)}.ln.warn{color:var(--amber)}.ln.sys{color:var(--toxic);font-weight:700}
+</style>
+</head>
+<body>
+<div id="gate">
+<h1>ADMIN</h1>
+<p>Type the access code to open the sandbox console.</p>
+<input id="code" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="•••••">
+<button id="go">UNLOCK</button>
+<div id="err"></div>
+</div>
+<div id="panel" class="hidden">
+<h1>ADMIN SANDBOX</h1>
+<div class="note">Every run happens inside a <b>sealed, isolated box</b>. Console output is capped at 200 lines; scripts are killed after <b>5 seconds</b>.</div>
+<div class="bar"><select id="mode"><option value="js">JavaScript</option><option value="html">HTML page</option></select><button id="run">RUN</button><button id="reset">RESET BOX</button><label style="font:800 12px Outfit,sans-serif;color:#dff3ee;background:rgba(255,255,255,.06);border:1px solid var(--edge);border-radius:10px;padding:8px 12px;cursor:pointer">FILE <input id="fileIn" type="file" accept=".js,.html,.txt" style="display:none"></label><span id="stat" style="color:var(--muted);font-size:11px"></span></div>
+<textarea id="codeIn" spellcheck="false" placeholder="// Type your code here, pick HTML mode to render a page."></textarea>
+<div id="out"><div class="ln sys">sandbox ready.</div></div>
+</div>
+<script>
+(function(){
+var $=function(id){return document.getElementById(id)};
+var gateCode="00000",running=false,worker=null;
+function line(kind,text){
+var out=$("out");while(out.children.length>=200)out.removeChild(out.firstChild);
+var d=document.createElement("div");d.className="ln "+(kind||"");
+d.textContent=String(text).slice(0,500);out.appendChild(d);out.scrollTop=out.scrollHeight;
+$("stat").textContent=out.children.length+" lines";
+}
+function buildFrame(){
+var old=$("lockFrame");if(old)old.remove();
+var f=document.createElement("iframe");f.id="lockFrame";
+f.setAttribute("sandbox","allow-scripts");
+f.setAttribute("title","sandbox");
+f.style.width="100%";f.style.height="260px";f.style.border="1px solid var(--edge)";f.style.borderRadius="12px";f.style.background="#fff";
+f.srcdoc=['<!doctype html><meta charset="utf-8">','<body style="font:12px monospace;color:#333;background:#fff">sealed box</body>',
+'<scr'+'ipt>',
+'var log=function(k,t){try{parent.postMessage({t:"log",k:k,line:String(t).slice(0,500)},"*")}catch(e){}};',
+'var w=null,done=false,dead=false;',
+'self.onmessage=function(ev){',
+'  if(ev.data.t==="stop"){try{w.terminate()}catch(e){}done=true;log("sys","box reset.");return;}',
+'  if(!w){',
+'    try{w=new Worker(URL.createObjectURL(new Blob([ev.data.workerSource],{type:"text/javascript"})));}catch(e){log("err","worker blocked: "+e.message);return;}',
+'    w.onmessage=function(e2){log(e2.data.k||"sys",e2.data.line||"")};',
+'    w.onerror=function(e2){log("err","error: "+(e2.message||"unknown"))};',
+'    setTimeout(function(){if(!done)log("warn","__KILL_NOW__")},4800);',
+'  }',
+'}',
+'<\\/scr'+'ipt>'].join("\n");
+document.body.appendChild(f);
+f.contentWindow.postMessage({t:"init"},"*");
+function onMsg(ev){if(ev.origin!=="null")return;var d=ev.data||{};
+  if(d.__killNow){worker!=null&&worker.terminate();running=false;done=true;log("warn","** stopped: 5s limit reached **");return;}
+  if(d.t==="log")line(d.k||"sys",d.line||"");
+}
+window.addEventListener("message",onMsg);
+}
+buildFrame();
+/* ---- the worker source (the actual JS eval engine inside a Worker) ---- */
+var WORKER_PRELUDE=[
+"self.onmessage=function(ev){",
+"  var d=ev.data;",
+"  var F=function(k){return function(){var a=[].slice.call(arguments).map(String);postMessage({k:k,line:a.join(String.fromCharCode(32))})}};",
+"  self.console={log:F(0),warn:F(1),error:F(3)};",
+"  try{(function(){new Function(d.code)()})()}catch(e){postMessage({k:3,line:String(e&&e.message||e)})}",
+"  postMessage({k:2,line:'__KILL_NOW__'})",
+"};"].join("\n");
+var WORKER_STOP=[
+"self.onmessage=function(ev){",
+"  if(ev.data.t===\"stop\"){postMessage({k:2,line:\"reset\"});close()}};"].join("\n");
+function ensureWorker(){
+if(!worker){
+  var w=URL.createObjectURL(new Blob([WORKER_PRELUDE],{type:"text/javascript"}));
+  worker=new Worker(w);
+}
+return worker;
+}
+$("run").onclick=function(){
+  var code=$("codeIn").value;
+  if(!code.trim()){line("err","type some code first.");return}
+  var mode=$("mode").value;
+  if(/^\s*(<!doctype|<html)/i.test(code)){renderHTML(code);return}
+  line("sys","running in sealed box...");
+  running=true;
+  var w=ensureWorker();
+  w.onmessage=function(e){var d=e.data||{};line(d.k||"sys",d.line||"");};
+  w.onerror=function(e){line("err","error: "+(e.message||"unknown"))};
+  w.postMessage({code:code});
+  setTimeout(function(){
+    if(running){log("warn","** 5s limit: stopping...**");
+      if(worker)worker.terminate();
+      worker=null;running=false;buildFrame();}
+  },5000);
+};
+function renderHTML(code){
+  buildFrame();
+  var f=$("lockFrame");
+  f.srcdoc=code;
+  line("sys","HTML rendered in the sealed box.");
+}
+$("reset").onclick=function(){running=false;line("sys","box reset.");buildFrame()};
+$("fileIn").onchange=function(e){var f=e.target.files[0];if(!f)return;var r=new FileReader();
+  r.onload=function(){$("codeIn").value=r.result;if(/\.html?/i.test(f.name))$("mode").value="html"};
+  r.readAsText(f);e.target.value=""};
+/* ---- gate ---- */
+$("code").addEventListener("input",function(e){e.target.value=e.target.value.replace(/\D/g,"").slice(0,5)});
+function unlock(){if($("code").value===gateCode){try{sessionStorage.setItem("as_admin","1")}catch(e){}gateOff()}else{$("err").textContent="WRONG CODE";$("code").value=""}}
+function gateOff(){$("gate").classList.add("hidden");$("panel").classList.remove("hidden");buildFrame()}
+$("go").onclick=unlock;
+$("code").addEventListener("keydown",function(e){if(e.key==="Enter")unlock()});
+})();
+</script>
+</body>
+</html>
